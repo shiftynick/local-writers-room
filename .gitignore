@@ -1,0 +1,16 @@
+# Local writing, configuration, provider workspace, and previews
+/data/
+/docs/
+/private/
+/local/
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+
+# Dependencies and local environment
+node_modules/
+.env
+.env.*
+*.log
+.DS_Store
