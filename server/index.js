@@ -4,16 +4,18 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { CONTEXT_LIMIT, inContext } from '../public/shared.js';
+import { CONTEXT_LIMIT, contextSize, inContext } from '../public/shared.js';
 import { runAI, command } from './ai.js';
 import { MODES, chatPrompt, interviewPrompt } from './prompts.js';
-import { openStore, hashBody, StoreError } from './store.js';
+import { StoreError } from './errors.js';
+import { openStore, hashBody } from './store.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const data = process.env.WRITERS_ROOM_DATA_DIR || join(root, 'data');
 const port = Number(process.env.PORT || 4317);
 const REQUEST_LIMIT = 2_000_000, IMPORT_LIMIT = 200_000_000;
 const INTERVIEW = 'interview';
+const SPACES = [INTERVIEW, 'board', 'canon']; // conversations that belong to a view, not a document
 
 await mkdir(join(data, 'ai-workspace'), { recursive: true });
 const project = { title: 'My series' };
@@ -27,7 +29,7 @@ setInterval(() => { try { store.dailyBackup(); } catch (error) { console.error('
 
 const files = {
   '/': ['index.html', 'text/html'], '/style.css': ['style.css', 'text/css'],
-  ...Object.fromEntries(['app', 'render', 'shared', 'diff'].map(name => [`/${name}.js`, [`${name}.js`, 'text/javascript']])),
+  ...Object.fromEntries(['app', 'render', 'shared', 'diff', 'story', 'board', 'canon'].map(name => [`/${name}.js`, [`${name}.js`, 'text/javascript']])),
 };
 const json = (res, status, value) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(value)); };
 async function body(req, limit = REQUEST_LIMIT) {
@@ -47,9 +49,9 @@ async function generate(req, res) {
   command(p.provider, p.model || '');
   if (busy) throw new StoreError(409, 'A generation is already running.');
   const interview = p.thread === INTERVIEW;
-  if (!interview) store.live(p.thread);
+  if (!SPACES.includes(p.thread)) store.live(p.thread);
 
-  let earlier = store.messages(p.thread), request, kind, failed = [];
+  let earlier = store.messages(p.thread), request, kind, mode = Object.hasOwn(MODES, p.mode) ? p.mode : 'Brainstorm', failed = [];
   if (p.retry) {
     // Answer the last thing the writer said again, replacing the failed reply.
     const at = earlier.findLastIndex(m => m.role === 'user');
@@ -57,6 +59,7 @@ async function generate(req, res) {
     failed = earlier.slice(at + 1);
     if (failed.some(m => !m.error)) throw new StoreError(409, 'That message already has a reply.');
     ({ text: request, meta: { kind } } = earlier[at]);
+    mode = earlier[at].meta.mode || mode;
     earlier = earlier.slice(0, at);
   } else {
     if (typeof p.prompt !== 'string' || !p.prompt.trim() || p.prompt.length > 20000) throw new StoreError(400, 'Write a message under 20,000 characters.');
@@ -65,14 +68,14 @@ async function generate(req, res) {
   }
 
   const docs = store.documents().filter(d => d.id === p.thread || inContext(d));
-  if (docs.reduce((sum, d) => sum + d.body.length, 0) > CONTEXT_LIMIT) throw new StoreError(400, 'The AI can’t read this much at once. Choose fewer documents under “What the AI can see”.');
-  const mode = Object.hasOwn(MODES, p.mode) ? p.mode : 'Brainstorm';
+  const story = store.story();
+  if (contextSize(docs, story) > CONTEXT_LIMIT) throw new StoreError(400, 'The AI can’t read this much at once. Choose fewer documents under “What the AI can see”.');
   const prompt = interview
-    ? interviewPrompt({ project, docs, messages: earlier, kind, request })
-    : chatPrompt({ project, docs, currentId: p.thread, messages: earlier, mode, request });
+    ? interviewPrompt({ project, docs, story, allDocs: store.documents(), messages: earlier, kind, request })
+    : chatPrompt({ project, docs, story, allDocs: store.documents(), thread: p.thread, messages: earlier, mode, request });
 
   for (const message of failed) store.removeMessage(message.id);
-  if (!p.retry) store.addMessage({ thread: p.thread, role: 'user', text: request, meta: { kind } });
+  if (!p.retry) store.addMessage({ thread: p.thread, role: 'user', text: request, meta: { kind, mode } });
   const label = p.provider + (p.model ? ' · ' + p.model : '');
   const meta = { seen: docs.map(d => ({ id: d.id, title: d.title, hash: hashBody(d.body) })) };
   let text = '';
@@ -94,20 +97,32 @@ async function generate(req, res) {
   }); } catch (error) { busy = false; send({ type: 'error', message: error.message }); res.end(); }
 }
 
+const save = { facts: store.saveFact, beats: store.saveBeat, threads: store.saveThread };
+// One change can affect others (replacing a fact, reordering beats), so send them all back.
+const changed = item => ({ item, story: store.story() });
 const routes = [
   ['GET', /^\/api\/project$/, () => project],
   ['GET', /^\/api\/documents$/, () => store.documents()],
-  ['POST', /^\/api\/documents$/, async req => { const d = await body(req); return store.create({ section: d.section, title: d.title, body: d.body }); }],
+  ['POST', /^\/api\/documents$/, async req => { const d = await body(req); return store.create({ section: d.section, title: d.title, body: d.body, season: d.season }); }],
   ['PUT', /^\/api\/documents\/([\w-]+)$/, async (req, id) => store.update(id, await body(req))],
   ['DELETE', /^\/api\/documents\/([\w-]+)$/, (req, id) => { store.remove(id); return { ok: true }; }],
   ['PUT', /^\/api\/documents\/([\w-]+)\/context$/, async (req, id) => store.setContext(id, Boolean((await body(req)).include))],
+  ['PUT', /^\/api\/documents\/([\w-]+)\/lane$/, async (req, id) => store.setLane(id, Boolean((await body(req)).show))],
+  ['PUT', /^\/api\/documents\/([\w-]+)\/place$/, async (req, id) => store.placeEpisode(id, await body(req))],
+  ['GET', /^\/api\/story$/, () => store.story()],
+  ['POST', /^\/api\/(facts|beats|threads)$/, async (req, table) => changed(save[table](null, await body(req)))],
+  ['PUT', /^\/api\/(facts|beats|threads)\/([\w-]+)$/, async (req, table, id) => changed(save[table](id, await body(req)))],
+  ['DELETE', /^\/api\/(facts|beats|threads)\/([\w-]+)$/, (req, table, id) => changed(store.removeItem(table, id))],
+  ['POST', /^\/api\/beats\/([\w-]+)\/move$/, async (req, id) => changed(store.moveBeat(id, await body(req)))],
   ['GET', /^\/api\/documents\/([\w-]+)\/revisions$/, (req, id) => store.revisions(id)],
   ['GET', /^\/api\/revisions\/(\d+)$/, (req, id) => store.revision(Number(id))],
   ['GET', /^\/api\/trash$/, () => store.trash()],
+  ['POST', /^\/api\/trash\/(facts|beats|threads)\/([\w-]+)\/restore$/, (req, table, id) => changed(store.untrashItem(table, id))],
+  ['DELETE', /^\/api\/trash\/(facts|beats|threads)\/([\w-]+)$/, (req, table, id) => changed(store.purgeItem(table, id))],
   ['POST', /^\/api\/trash\/([\w-]+)\/restore$/, (req, id) => store.untrash(id)],
   ['DELETE', /^\/api\/trash\/([\w-]+)$/, (req, id) => { store.purge(id); return { ok: true }; }],
-  ['GET', /^\/api\/threads\/([\w-]+)$/, (req, thread) => store.messages(thread)],
-  ['DELETE', /^\/api\/threads\/([\w-]+)$/, (req, thread) => {
+  ['GET', /^\/api\/chats\/([\w-]+)$/, (req, thread) => store.messages(thread)],
+  ['DELETE', /^\/api\/chats\/([\w-]+)$/, (req, thread) => {
     if (busy) throw new StoreError(409, 'Wait for the current reply to finish, or stop it first.');
     store.clearThread(thread); return { ok: true };
   }],

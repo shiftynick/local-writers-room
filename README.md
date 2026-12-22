@@ -35,7 +35,8 @@ Your web app and database run locally. The CLIs still send the selected writing 
 - **Series arc:** premise, comic engine, season questions, turning points, and long-term payoffs.
 - **Characters:** wants, needs, comic flaws, voice, relationships, and growth.
 - **World:** settings, rules, institutions, and recurring sources of friction.
-- **Canon bible:** documents explicitly approved as canon, plus canon notes still being drafted.
+- **Arc board:** episodes across, story lanes and character arcs down, with beats, setups and payoffs.
+- **Canon bible:** individual facts you have approved, each with its source, plus whole documents approved as canon.
 - **Episodes:** A/B stories, cold open, acts, tags, and plain-text/Fountain-friendly writing.
 - **Idea inbox:** fragments and AI suggestions you want to keep without accepting as fact.
 
@@ -43,11 +44,28 @@ Your web app and database run locally. The CLIs still send the selected writing 
 
 **Interview** asks one question at a time about the premise, comic engine, characters, world, season and pilot. You can answer, ask for options, skip, or switch topic. Once a topic has enough material, or when you choose “Write up what we have”, it proposes bible entries that you accept as draft or canon, or dismiss. The interview is saved after every turn, so you can leave and come back.
 
+### Canon facts
+
+A fact is one sentence that is true in your show. It can link to characters and places, remember the passage it came from, and start in a particular episode. Add one in the Canon bible, select a passage in any document and choose “Add fact”, or ask the AI to “Find facts” and approve the ones you want.
+
+- **Change later…** replaces a fact from a chosen episode onwards. The old fact stays true for the episodes before it. Choosing “Every episode” means the old fact was never true. Deleting the replacement brings the old fact back.
+- **What's true in** shows canon as it stands in one episode.
+- A fact whose source passage has since been rewritten is marked in red.
+- **Check continuity** compares a document with canon. Each conflict shows the passage and the fact it contradicts, with buttons to jump to both. It is an AI reading, not a guarantee.
+
+### Arc board
+
+Each season is a grid: episodes across the top; A, B and C stories, a runner, and one lane per character down the side. Drag beats between cells, or drag an episode heading to reorder. Every move is also available from the beat's form or the episode's “Move” button, so dragging is optional. “Not placed yet” holds beats without an episode.
+
+Connect a beat to a **thread** as its setup, a step that builds it, or its payoff. The list under the board shows threads that are never set up, never paid off, or out of order. An episode's beats also appear above its script.
+
+Deleting an episode hides its beats until you restore it. Deleting it forever removes them.
+
 ### What the AI can see
 
-The AI reads the open document plus every other document except the Idea inbox. “AI sees…” in the partner panel shows the full list and lets you change it. Each reply records which documents it read. The limit is 400,000 characters (roughly 65,000 words); past that, the app asks you to choose fewer documents instead of dropping any silently.
+The AI reads the open document plus every other document except the Idea inbox. “AI sees…” in the partner panel shows the full list and lets you change it. Canon facts and the arc board are always included. Each reply records which documents it read. The limit is 400,000 characters (roughly 65,000 words); past that, the app asks you to choose fewer documents instead of dropping any silently.
 
-AI replies never change a document directly. The AI proposes edits, rewrites or new documents, shown as marked-up changes to accept or dismiss one by one. An edit is refused if its passage has changed or is ambiguous, and a rewrite is refused if you changed the document after it was suggested.
+AI replies never change a document directly. The AI proposes edits, rewrites, new documents, facts or beats, shown as marked-up changes to accept or dismiss one by one. An edit is refused if its passage has changed or is ambiguous, and a rewrite is refused if you changed the document after it was suggested.
 
 ### Keeping your work safe
 
@@ -55,7 +73,7 @@ AI replies never change a document directly. The AI proposes edits, rewrites or 
 - **History** keeps a version at most every ten minutes while you write, and always before an AI suggestion, a large cut, a canon change or a restore. Versions are not deleted.
 - **Trash** holds deleted documents, with their history and chats, until you delete them forever.
 - **Chats** are stored in the database, per document.
-- **Backups:** a daily backup goes to `data/backups/`, keeping the latest 14. “Export project backup” downloads the same format: documents, trash, history and chats. “Restore from backup” replaces the whole project after saving what is there now to `data/backups/`. The project title in `data/project.json` is not included.
+- **Backups:** a daily backup goes to `data/backups/`, keeping the latest 14. “Export project backup” downloads the same format: documents, facts, the arc board, trash, history and chats. “Restore from backup” replaces the whole project after saving what is there now to `data/backups/`. The project title in `data/project.json` is not included.
 
 These backups are on the same disk as the app. Export one somewhere else from time to time.
 
@@ -72,10 +90,13 @@ Both providers run from `data/ai-workspace/`, outside the app source directories
 | File | Job |
 | --- | --- |
 | `server/index.js` | HTTP routes and running a generation |
-| `server/store.js` | SQLite schema, history, trash, chats, suggestions, backups |
+| `server/store.js` | Documents, history, trash, chats, suggestions, backups |
+| `server/story.js` | Facts, beats, threads and episode order |
 | `server/prompts.js` | What the AI is told |
 | `server/ai.js` | Starting the CLIs and reading their output |
 | `public/shared.js` | Rules the browser and server share: reading replies, applying edits, AI context |
+| `public/story.js` | Rules the browser and server share: when facts are true, what a thread is missing |
+| `public/board.js`, `public/canon.js` | The arc board and canon facts |
 | `public/render.js`, `public/diff.js`, `public/app.js` | Interface |
 
 Primary references: [Codex non-interactive execution](https://learn.chatgpt.com/docs/non-interactive-mode), [Claude programmatic execution](https://code.claude.com/docs/en/headless). Flags were checked against the installed CLIs.
@@ -87,7 +108,7 @@ npm run check
 npm test
 ```
 
-Tests cover the CLI bridge, upgrading older databases, history, tab conflicts, trash, backups, AI context, applying suggestions, retrying failed replies, and cross-origin rejection. They use temporary databases and a fake CLI, so they do not consume model usage.
+Tests cover the CLI bridge, upgrading older databases, history, tab conflicts, trash, backups, AI context, applying suggestions, fact timelines, the arc board, retrying failed replies, and cross-origin rejection. They use temporary databases and a fake CLI, so they do not consume model usage.
 
 ## Next design iterations
 

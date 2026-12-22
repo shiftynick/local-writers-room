@@ -30,9 +30,12 @@
       <section class="collection">
         <div class="section-intro"><span class="eyebrow">BUILD THE FOUNDATION</span><h1 id="heading">Series arc</h1><p id="description"></p></div>
         <div class="collection-toolbar"><input id="search" placeholder="Find a document…" aria-label="Find a document"><button id="new-document" class="primary">+ New</button></div>
+        <div id="canon-tabs" class="topics" role="group" aria-label="Canon" hidden><button data-tab="facts" aria-pressed="false">Facts</button><button class="active" aria-pressed="true">Documents</button></div>
         <div id="documents"></div>
       </section>
       <section id="editor" class="editor"></section>
+      <section id="board" class="wide-view" aria-label="Arc board" hidden></section>
+      <section id="facts" class="facts" aria-label="Canon facts" hidden></section>
       <section id="interview" class="interview" aria-label="Development interview" hidden></section>
     </div>
   </main>
@@ -48,6 +51,7 @@
       <button id="open-context" class="context-button"></button>
     </div>
     <div id="conversation" class="conversation"></div>
+    <div id="quick" class="quick"></div>
     <form id="chat-form">
       <textarea id="prompt" placeholder="Think out loud…" aria-label="Message your writing partner" rows="3"></textarea>
       <div class="composer-footer"><button id="send" type="submit" class="primary">Send ↑</button><button id="stop" type="button" hidden>Stop</button></div>
@@ -59,6 +63,7 @@
 <dialog id="history" aria-labelledby="history-title"><div class="dialog-head"><h2 id="history-title">Document history</h2><button data-close>Close</button></div><div id="revisions"></div></dialog>
 <dialog id="trash" aria-labelledby="trash-title"><div class="dialog-head"><h2 id="trash-title">Trash</h2><button data-close>Close</button></div><div id="trash-list"></div></dialog>
 <dialog id="context" aria-labelledby="context-title"><div class="dialog-head"><h2 id="context-title">What the AI can see</h2><button data-close>Done</button></div><p class="dialog-note">The document you’re working on is always included. These are shared as well, in chats and in the interview.</p><div id="context-list"></div></dialog>
+<dialog id="sheet" aria-labelledby="sheet-title"><form id="sheet-form"><div class="dialog-head"><h2 id="sheet-title"></h2><button type="button" data-close>Cancel</button></div><div id="sheet-body"></div><p id="sheet-error" class="error" role="alert" hidden></p><div class="sheet-actions" id="sheet-actions"></div></form></dialog>
 <script type="module" src="/app.js"></script>
 </body>
 </html>

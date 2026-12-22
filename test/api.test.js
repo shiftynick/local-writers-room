@@ -53,12 +53,12 @@ test('writing survives a restart, and foreign origins cannot reach the bridge', 
   await app.halt(); await app.boot();
   assert.equal((await app.request('/api/documents')).find(d => d.id === doc.id).status, 'canon');
   await app.request('/api/documents/' + doc.id, 'DELETE');
-  assert.equal((await app.request('/api/trash')).length, 1);
+  assert.equal((await app.request('/api/trash')).documents.length, 1);
   const backup = await app.request('/api/export');
   await app.request('/api/import', 'POST', backup);
   await app.request(`/api/trash/${doc.id}/restore`, 'POST');
   assert.equal((await app.request('/api/documents')).length, 5);
-  for (const path of ['/', '/app.js', '/render.js', '/shared.js', '/diff.js', '/style.css']) assert.equal((await app.raw(path)).status, 200);
+  for (const path of ['/', '/app.js', '/render.js', '/shared.js', '/diff.js', '/story.js', '/board.js', '/canon.js', '/style.css']) assert.equal((await app.raw(path)).status, 200);
   assert.equal((await app.raw('/../server/index.js')).status, 404);
 });
 
@@ -77,9 +77,9 @@ test('the AI sees chosen documents and the saved conversation', async t => {
   await app.ask({ thread: doc.id, prompt: 'second' });
   prompt = await app.prompt();
   assert.ok(!prompt.includes('MO TEXT') && prompt.includes('WRITER: first') && prompt.includes('YOU: Reply to first'));
-  assert.equal((await app.request('/api/threads/' + doc.id)).length, 4);
-  await app.request('/api/threads/' + doc.id, 'DELETE');
-  assert.equal((await app.request('/api/threads/' + doc.id)).length, 0);
+  assert.equal((await app.request('/api/chats/' + doc.id)).length, 4);
+  await app.request('/api/chats/' + doc.id, 'DELETE');
+  assert.equal((await app.request('/api/chats/' + doc.id)).length, 0);
 });
 
 test('failed and stopped replies are kept, and can be retried without repeating the question', async t => {
@@ -88,7 +88,7 @@ test('failed and stopped replies are kept, and can be retried without repeating 
   assert.match(failed.at(-1).message.error, /Not signed in/);
   const retried = await app.ask({ thread: 'interview', retry: true });
   assert.equal(retried.at(-1).message.text, 'Reply to fail');
-  assert.deepEqual((await app.request('/api/threads/interview')).map(m => m.role), ['user', 'assistant']);
+  assert.deepEqual((await app.request('/api/chats/interview')).map(m => m.role), ['user', 'assistant']);
   assert.equal((await app.raw('/api/ai', 'POST', { provider: 'claude', thread: 'interview', retry: true })).status, 409);
 
   const controller = new AbortController();
@@ -97,7 +97,7 @@ test('failed and stopped replies are kept, and can be retried without repeating 
   assert.equal((await app.raw('/api/ai', 'POST', { provider: 'claude', thread: 'interview', prompt: 'x' })).status, 409);
   controller.abort();
   let last;
-  for (let i = 0; i < 40 && last?.text !== 'Partial'; i++) { await new Promise(r => setTimeout(r, 25)); last = (await app.request('/api/threads/interview')).at(-1); }
+  for (let i = 0; i < 40 && last?.text !== 'Partial'; i++) { await new Promise(r => setTimeout(r, 25)); last = (await app.request('/api/chats/interview')).at(-1); }
   assert.deepEqual([last.text, last.error], ['Partial', 'Generation stopped.']);
   assert.equal((await app.ask({ thread: 'interview', prompt: 'again' })).at(-1).message.text, 'Reply to again');
 });

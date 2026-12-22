@@ -55,7 +55,7 @@ test('deleted documents come back whole, and purging removes everything', t => {
   assert.equal(store.messages(doc.id).length, 1);
   assert.throws(() => store.purge(doc.id), { status: 404 });
   store.remove(doc.id); store.purge(doc.id);
-  assert.equal(store.trash().length + store.messages(doc.id).length, 0);
+  assert.equal(store.trash().documents.length + store.messages(doc.id).length, 0);
 });
 test('accepting suggestions edits documents once, with a way back', t => {
   const { store, clock } = setup(t);

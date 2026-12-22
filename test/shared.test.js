@@ -43,8 +43,9 @@ test('diffs rebuild both sides', () => {
 });
 test('model output cannot inject markup', () => {
   const evil = '<img src=x onerror=alert(1)>';
-  const message = { id: 1, thread: 't', role: 'assistant', text: `${evil}<new-document section="world" title="${'"'}">${evil}</new-document><new-document section="world" title="${evil}">${evil}</new-document>`, meta: {} };
-  const html = messageHtml(message, { docs: [], sectionName: x => x }) + proposalCard(message, proposalsIn(message.text)[0], [], x => x);
+  const message = { id: 1, thread: 't', role: 'assistant', text: `${evil}<new-document section="world" title="${'"'}">${evil}</new-document><new-document section="world" title="${evil}">${evil}</new-document><fact about="${evil}" episode="${evil}"><quote>${evil}</quote>${evil}</fact><beat lane="${evil}" title="${evil}" thread="${evil}" episode="${evil}">${evil}</beat><conflict><quote>${evil}</quote>${evil}<against>${evil}</against></conflict>`, meta: {} };
+  const room = { docs: [], story: { facts: [], beats: [], threads: [] }, sectionName: x => x };
+  const html = messageHtml(message, room) + proposalCard(message, proposalsIn(message.text)[0], room);
   assert.ok(!html.includes('<img'));
 });
 test('interview state counts real answers and falls back when a question is untagged', () => {

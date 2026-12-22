@@ -25,13 +25,17 @@ Continuity review is an LLM assessment, not a deterministic fact checker. The cu
 - **The AI knows the show:** it reads the whole project by default, with a visible list the writer controls. Changes arrive as proposals to accept or dismiss, never as silent edits.
 - **Development interview:** one question at a time, then written-up entries. It records only what the writer said, and lists what is still open. Options are offered only when asked for, and land in the answer box to be rewritten.
 
-## Next: turn documents into connected story structure
+## Third slice: connected story structure
 
-1. **Arc board:** series → seasons → episodes, with draggable beats and separate character-arc lanes. Track setups, escalation, payoff, and unresolved threads. Keep the underlying text editable.
-2. **Character relationships:** directional relationships, status imbalance, comic friction, secrets, and contrasting points of view. Show how relationships change across episodes.
-3. **Fact-level canon:** individual facts with source passages, effective episode, draft/approved/superseded states, and links to characters and locations. Avoid approving an entire exploratory document just to accept one fact.
-4. **Episode breaking:** A/B/C story lanes, cold open, act breaks, runner, tag, and a beat-to-scene transition. A screenplay editor can follow once the planning model is useful.
-5. **Writers' room and table read:** compare takes from different models side by side, and hear a scene read in the characters' voices.
+- **Arc board:** seasons, episodes, story lanes, character arcs, and threads that follow a setup to its payoff.
+- **Fact-level canon:** one decision at a time, with its source and the episode where it becomes true. Whether a fact has been replaced is worked out from its replacement rather than stored, so undoing a change restores the old truth.
+- **Continuity that points:** each conflict names the passage and the fact it breaks.
+
+## Next
+
+1. **Character relationships:** directional relationships, status imbalance, comic friction, secrets, and contrasting points of view. Show how relationships change across episodes.
+2. **Episode breaking:** cold open, act breaks and tag, and a step from beats to scenes. A screenplay editor can follow.
+3. **Writers' room and table read:** compare takes from different models side by side, and hear a scene read in the characters' voices.
 
 Useful sitcom-specific prompts: What generates another episode? Why can't this character take the obvious way out? Who has the status in this scene? Does the B story complicate the A story? Is the tag a payoff or merely another joke? What changed by the end, and what resets?
 

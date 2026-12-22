@@ -11,13 +11,18 @@ export const TOPICS = {
 };
 export const CONTEXT_LIMIT = 400000; // characters, roughly 65,000 words
 
+export function contextSize(docs, story) {
+  const length = list => list.reduce((sum, text) => sum + (text?.length || 0), 0);
+  return length(docs.map(d => d.body)) + length(story.facts.map(f => f.text)) + length(story.beats.flatMap(b => [b.title, b.note]));
+}
+
 // Everything except loose ideas is shared with the AI until the writer says otherwise.
 export function inContext(doc) {
   if (doc.in_context !== null && doc.in_context !== undefined) return Boolean(doc.in_context);
   return doc.status === 'canon' || doc.section !== 'ideas';
 }
 
-const TAGS = 'edit|rewrite|new-document|question';
+const TAGS = 'edit|rewrite|new-document|fact|beat|conflict|question';
 const BLOCK = new RegExp(`<(${TAGS})\\b((?:"[^"]*"|[^>"])*)>([\\s\\S]*?)</\\1>`, 'g');
 const OPEN = new RegExp(`<(?:${TAGS})\\b`);
 
@@ -36,16 +41,29 @@ function block(tag, attrs, content) {
     if (replace === undefined) return null;
     return { type: 'edit', doc: attrs.doc || null, find: inner(content, 'find') || '', replace };
   }
+  if (tag === 'fact' || tag === 'conflict') {
+    const text = content.replace(/<(quote|against)>[\s\S]*?<\/\1>/g, '').trim(), quote = inner(content, 'quote') || '';
+    if (!text) return null;
+    return tag === 'fact'
+      ? { type: 'fact', text, quote, about: (attrs.about || '').split(',').map(s => s.trim()).filter(Boolean), episode: attrs.episode || null, source: attrs.source || null, replaces: attrs.replaces || null }
+      : { type: 'conflict', text, quote, doc: attrs.doc || null, fact: attrs.fact || null, against: attrs.against || null, againstQuote: inner(content, 'against') || '' };
+  }
+  if (tag === 'beat') {
+    if (!attrs.title) return null;
+    return { type: 'beat', title: attrs.title.slice(0, 200), note: content.trim(), episode: attrs.episode || null, lane: attrs.lane || 'A', thread: attrs.thread || null, role: ['setup', 'escalation', 'payoff'].includes(attrs.role) ? attrs.role : 'setup' };
+  }
   if (!content.trim()) return null;
   if (tag === 'rewrite') return { type: 'rewrite', doc: attrs.doc || null, body: content.trim() };
   return SECTIONS.includes(attrs.section)
-    ? { type: 'new-document', section: attrs.section, title: (attrs.title || 'Untitled').slice(0, 200), body: content.trim() }
+    ? { type: 'new-document', section: attrs.section, title: (attrs.title || 'Untitled').slice(0, 200), body: content.trim(), ...(/^[1-9]\d?$/.test(attrs.season) && { season: Number(attrs.season) }) }
     : null;
 }
 
 // Splits a reply into plain text and structured parts. Proposals are numbered in
 // order of appearance; that number identifies them when the writer decides.
 export function parseReply(source, { streaming = false } = {}) {
+  // Models sometimes close a conflict block just before its last element.
+  source = source.replace(/<\/conflict>\s*(<against>[\s\S]*?<\/against>)/g, '$1</conflict>');
   const parts = [];
   const addText = text => {
     const clean = text.replace(/^\s*```(?:xml|html)?\s*$/gm, '').trim();
@@ -56,7 +74,7 @@ export function parseReply(source, { streaming = false } = {}) {
     addText(source.slice(last, match.index));
     const part = block(match[1], attributes(match[2]), match[3]);
     if (!part) addText(match[0]);
-    else parts.push(part.type === 'question' ? part : { ...part, index: proposals++ });
+    else parts.push(['question', 'conflict'].includes(part.type) ? part : { ...part, index: proposals++ });
     last = match.index + match[0].length;
   }
   let tail = source.slice(last);
