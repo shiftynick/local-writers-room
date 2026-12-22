@@ -1,5 +1,64 @@
-<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Local Writers’ Room</title><link rel="stylesheet" href="/style.css"></head><body>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Local Writers’ Room</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
 <div class="shell">
-<aside class="sidebar"><a class="brand" href="/">writers’ room<span>THE WRITERS’ ROOM</span></a><div class="project"><span class="project-icon">W</span><div><span id="project-title">My series</span><small>A series in the making</small></div><span class="live-dot"></span></div><p class="nav-label">DEVELOPMENT</p><nav id="navigation"></nav><div class="sidebar-bottom"><p>Your world. Your words.</p><small>A little help when you need it.</small><a href="/api/export" class="export">↗ Export project backup</a><span class="local">● &nbsp; Stored on this computer</span></div></aside>
-<main><header class="topbar"><div><span class="crumb">My series</span><span class="slash">/</span><span id="section-name">Series arc</span></div><div class="top-actions"><span id="save-state" role="status">All changes saved</span><button id="focus" title="Hide sidebars">Focus mode ↗</button></div></header><div class="workspace"><section class="collection"><div class="section-intro"><span class="eyebrow">BUILD THE FOUNDATION</span><h1 id="heading">Series arc</h1><p id="description"></p></div><div class="collection-toolbar"><input id="search" placeholder="Find a document…" aria-label="Find a document"><button id="new-document" class="primary">+ New</button></div><div id="documents"></div></section><section id="editor" class="editor"></section></div></main>
-<aside class="ai-panel"><header><div><span class="spark">✳</span> Writing partner</div><span class="badge">AI</span></header><div class="ai-settings"><div class="select-row"><select id="provider" aria-label="AI provider"><option value="claude">Claude</option><option value="codex">Codex</option></select><input id="model" aria-label="Model ID" placeholder="CLI default model" list="model-options"><datalist id="model-options"></datalist></div><div id="provider-status" class="provider-status">Checking local CLIs…</div><select id="mode" aria-label="Writing mode"><option>Brainstorm</option><option>Story editor</option><option>Continuity</option><option>Draft partner</option></select><label class="context"><input id="include-canon" type="checkbox" checked> Include approved canon <span id="canon-count">0</span></label></div><div id="conversation" class="conversation"><div class="ai-welcome"><div class="large-spark">✳</div><h2>Make room for<br>the next idea.</h2><p>A sounding board for the world you’re building. Start with a question, a loose thread, or a what-if.</p><button class="suggestion" data-prompt="Ask me three useful questions to develop this document. Don't invent the premise.">Help me find a starting point <span>↗</span></button><button class="suggestion" data-prompt="Identify the strongest recurring sources of comedy in this document. If there isn't enough information, ask a focused question.">Find the comic engine <span>↗</span></button><button class="suggestion" data-prompt="Challenge this document: what is unclear, contradictory, or too easy? Suggest specific questions to resolve it.">Pressure-test this idea <span>↗</span></button></div></div><form id="chat-form"><textarea id="prompt" placeholder="Think out loud…" aria-label="Message your writing partner" rows="3"></textarea><div class="composer-footer"><span>Current document + selected context</span><button id="send" type="submit" class="primary">Send ↑</button><button id="stop" type="button" hidden>Stop</button></div></form><p class="ai-footnote">Suggestions are yours to keep, change, or leave.</p></aside></div><div id="toast" role="status"></div><dialog id="history"><div class="dialog-head"><h2>Document history</h2><button id="close-history">Close</button></div><div id="revisions"></div></dialog><script type="module" src="/app.js"></script></body></html>
+  <aside class="sidebar">
+    <a class="brand" href="/">writers’ room<span>THE WRITERS’ ROOM</span></a>
+    <div class="project"><span class="project-icon">W</span><div><span id="project-title">My series</span><small>A series in the making</small></div><span class="live-dot"></span></div>
+    <p class="nav-label">DEVELOPMENT</p>
+    <nav id="navigation"></nav>
+    <div class="sidebar-bottom">
+      <button id="open-trash" class="side-link">Trash</button>
+      <a href="/api/export" class="side-link">Export project backup</a>
+      <button id="restore-backup" class="side-link">Restore from backup…</button>
+      <input id="backup-file" type="file" accept=".json,application/json" aria-label="Backup file" hidden>
+      <span class="local">● &nbsp; Stored on this computer</span>
+    </div>
+  </aside>
+  <main>
+    <header class="topbar">
+      <div><span class="crumb">My series</span><span class="slash">/</span><span id="section-name">Series arc</span></div>
+      <div class="top-actions"><span id="save-state" role="status">All changes saved</span><button id="focus" title="Hide sidebars">Focus mode ↗</button></div>
+    </header>
+    <div class="workspace">
+      <section class="collection">
+        <div class="section-intro"><span class="eyebrow">BUILD THE FOUNDATION</span><h1 id="heading">Series arc</h1><p id="description"></p></div>
+        <div class="collection-toolbar"><input id="search" placeholder="Find a document…" aria-label="Find a document"><button id="new-document" class="primary">+ New</button></div>
+        <div id="documents"></div>
+      </section>
+      <section id="editor" class="editor"></section>
+      <section id="interview" class="interview" aria-label="Development interview" hidden></section>
+    </div>
+  </main>
+  <aside class="ai-panel">
+    <header><div><span class="spark">✱</span> <span id="partner-title">Writing partner</span></div><button id="clear-chat" hidden>Clear</button></header>
+    <div class="ai-settings">
+      <div class="select-row">
+        <select id="provider" aria-label="AI provider"><option value="claude">Claude</option><option value="codex">Codex</option></select>
+        <input id="model" aria-label="Model ID" placeholder="CLI default model" list="model-options"><datalist id="model-options"></datalist>
+      </div>
+      <div id="provider-status" class="provider-status">Checking local CLIs…</div>
+      <select id="mode" aria-label="Writing mode"><option>Brainstorm</option><option>Story editor</option><option>Continuity</option><option>Draft partner</option></select>
+      <button id="open-context" class="context-button"></button>
+    </div>
+    <div id="conversation" class="conversation"></div>
+    <form id="chat-form">
+      <textarea id="prompt" placeholder="Think out loud…" aria-label="Message your writing partner" rows="3"></textarea>
+      <div class="composer-footer"><button id="send" type="submit" class="primary">Send ↑</button><button id="stop" type="button" hidden>Stop</button></div>
+    </form>
+    <p class="ai-footnote">Nothing changes in your documents until you accept it.</p>
+  </aside>
+</div>
+<div id="toast" role="status"></div>
+<dialog id="history" aria-labelledby="history-title"><div class="dialog-head"><h2 id="history-title">Document history</h2><button data-close>Close</button></div><div id="revisions"></div></dialog>
+<dialog id="trash" aria-labelledby="trash-title"><div class="dialog-head"><h2 id="trash-title">Trash</h2><button data-close>Close</button></div><div id="trash-list"></div></dialog>
+<dialog id="context" aria-labelledby="context-title"><div class="dialog-head"><h2 id="context-title">What the AI can see</h2><button data-close>Done</button></div><p class="dialog-note">The document you’re working on is always included. These are shared as well, in chats and in the interview.</p><div id="context-list"></div></dialog>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

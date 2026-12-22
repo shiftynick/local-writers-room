@@ -2,74 +2,149 @@ import http from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { CONTEXT_LIMIT, inContext } from '../public/shared.js';
 import { runAI, command } from './ai.js';
-const root = fileURLToPath(new URL('../',import.meta.url));
-const data = process.env.WRITERS_ROOM_DATA_DIR || join(root,'data');
-await mkdir(join(data,'ai-workspace'), {recursive:true});
-let project = {title:'My series'};
-try {
-  const config = JSON.parse(await readFile(join(data,'project.json'),'utf8'));
-  if(typeof config.title === 'string' && config.title.trim()) project.title = config.title.trim().slice(0,200);
-} catch (error) { if(error.code !== 'ENOENT') throw new Error('Could not read data/project.json: ' + error.message); }
-const db = new DatabaseSync(join(data,'writers-room.sqlite'));
-db.exec(`PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY, section TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'draft', position INTEGER NOT NULL DEFAULT 0, updated TEXT NOT NULL); CREATE TABLE IF NOT EXISTS revisions (id INTEGER PRIMARY KEY, document_id TEXT, title TEXT, body TEXT, status TEXT, created TEXT);`);
-if (!db.prepare('SELECT id FROM documents LIMIT 1').get()) {
-  const seeds = [['series','The heart of the show','What is the series about?\n\nPremise\n\nThe recurring situation that generates stories\n\nWhy these people need each other\n\nTone and comedic point of view\n\nWhat changes over the series — and what never does'],['series','Season one','Season question\n\nWhere everyone starts\n\nTurning points\n\nThe finale\n\nWhat carries into season two'],['world','Rules of the world','What is ordinary here?\n\nWhat is possible — and impossible?\n\nWhere do the characters keep colliding?\n\nWhat does the audience know that the characters do not?'],['episodes','Pilot','Logline\n\nA story\n\nB story\n\nCold open\n\nAct one\n\nAct two\n\nTag']];
-  for (const [section,title,body] of seeds) db.prepare('INSERT INTO documents VALUES (?,?,?,?,?,?,?)').run(randomUUID(),section,title,body,'draft',0,new Date().toISOString());
-}
-const sections = ['series','characters','world','canon','episodes','ideas'];
-const json = (res, status, value) => {res.writeHead(status, {'Content-Type':'application/json'});res.end(JSON.stringify(value));};
-async function body(req) { let value=''; for await (const chunk of req) {value+=chunk; if(Buffer.byteLength(value)>1000000) throw new Error('Request too large');} return JSON.parse(value || '{}'); }
-const list = () => db.prepare('SELECT * FROM documents ORDER BY position, rowid').all();
-let busy = false;
+import { MODES, chatPrompt, interviewPrompt } from './prompts.js';
+import { openStore, hashBody, StoreError } from './store.js';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const data = process.env.WRITERS_ROOM_DATA_DIR || join(root, 'data');
 const port = Number(process.env.PORT || 4317);
-const server = http.createServer(async (req,res) => {
+const REQUEST_LIMIT = 2_000_000, IMPORT_LIMIT = 200_000_000;
+const INTERVIEW = 'interview';
+
+await mkdir(join(data, 'ai-workspace'), { recursive: true });
+const project = { title: 'My series' };
+try {
+  const config = JSON.parse(await readFile(join(data, 'project.json'), 'utf8'));
+  if (typeof config.title === 'string' && config.title.trim()) project.title = config.title.trim().slice(0, 200);
+} catch (error) { if (error.code !== 'ENOENT') throw new Error('Could not read data/project.json: ' + error.message); }
+
+const store = openStore(data);
+setInterval(() => { try { store.dailyBackup(); } catch (error) { console.error('Daily backup failed:', error.message); } }, 60 * 60 * 1000).unref();
+
+const files = {
+  '/': ['index.html', 'text/html'], '/style.css': ['style.css', 'text/css'],
+  ...Object.fromEntries(['app', 'render', 'shared', 'diff'].map(name => [`/${name}.js`, [`${name}.js`, 'text/javascript']])),
+};
+const json = (res, status, value) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(value)); };
+async function body(req, limit = REQUEST_LIMIT) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw new StoreError(413, 'That is too large to save.');
+    chunks.push(chunk);
+  }
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { throw new StoreError(400, 'Invalid JSON'); }
+}
+
+let busy = false;
+async function generate(req, res) {
+  const p = await body(req);
+  command(p.provider, p.model || '');
+  if (busy) throw new StoreError(409, 'A generation is already running.');
+  const interview = p.thread === INTERVIEW;
+  if (!interview) store.live(p.thread);
+
+  let earlier = store.messages(p.thread), request, kind, failed = [];
+  if (p.retry) {
+    // Answer the last thing the writer said again, replacing the failed reply.
+    const at = earlier.findLastIndex(m => m.role === 'user');
+    if (at < 0) throw new StoreError(400, 'There is nothing to retry.');
+    failed = earlier.slice(at + 1);
+    if (failed.some(m => !m.error)) throw new StoreError(409, 'That message already has a reply.');
+    ({ text: request, meta: { kind } } = earlier[at]);
+    earlier = earlier.slice(0, at);
+  } else {
+    if (typeof p.prompt !== 'string' || !p.prompt.trim() || p.prompt.length > 20000) throw new StoreError(400, 'Write a message under 20,000 characters.');
+    request = p.prompt.trim();
+    kind = ['start', 'options', 'skip', 'draft', 'topic'].includes(p.kind) ? p.kind : undefined;
+  }
+
+  const docs = store.documents().filter(d => d.id === p.thread || inContext(d));
+  if (docs.reduce((sum, d) => sum + d.body.length, 0) > CONTEXT_LIMIT) throw new StoreError(400, 'The AI can’t read this much at once. Choose fewer documents under “What the AI can see”.');
+  const mode = Object.hasOwn(MODES, p.mode) ? p.mode : 'Brainstorm';
+  const prompt = interview
+    ? interviewPrompt({ project, docs, messages: earlier, kind, request })
+    : chatPrompt({ project, docs, currentId: p.thread, messages: earlier, mode, request });
+
+  for (const message of failed) store.removeMessage(message.id);
+  if (!p.retry) store.addMessage({ thread: p.thread, role: 'user', text: request, meta: { kind } });
+  const label = p.provider + (p.model ? ' · ' + p.model : '');
+  const meta = { seen: docs.map(d => ({ id: d.id, title: d.title, hash: hashBody(d.body) })) };
+  let text = '';
+  busy = true;
+  res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store' });
+  const send = event => { if (!res.destroyed) res.write(JSON.stringify(event) + '\n'); };
+  const controller = new AbortController();
+  res.on('close', () => controller.abort());
+  try { runAI({
+    provider: p.provider, model: p.model || '', prompt, cwd: join(data, 'ai-workspace'), signal: controller.signal,
+    send: event => {
+      if (event.type === 'text') { text += event.text; return send(event); }
+      busy = false;
+      // Saved here, not in the browser, so a refresh or closed tab keeps the conversation.
+      try { send({ type: 'done', message: store.addMessage({ thread: p.thread, role: 'assistant', text, label, error: event.type === 'error' ? event.message : null, meta }) }); }
+      catch (error) { send({ type: 'error', message: 'The reply could not be saved: ' + error.message }); }
+      res.end();
+    },
+  }); } catch (error) { busy = false; send({ type: 'error', message: error.message }); res.end(); }
+}
+
+const routes = [
+  ['GET', /^\/api\/project$/, () => project],
+  ['GET', /^\/api\/documents$/, () => store.documents()],
+  ['POST', /^\/api\/documents$/, async req => { const d = await body(req); return store.create({ section: d.section, title: d.title, body: d.body }); }],
+  ['PUT', /^\/api\/documents\/([\w-]+)$/, async (req, id) => store.update(id, await body(req))],
+  ['DELETE', /^\/api\/documents\/([\w-]+)$/, (req, id) => { store.remove(id); return { ok: true }; }],
+  ['PUT', /^\/api\/documents\/([\w-]+)\/context$/, async (req, id) => store.setContext(id, Boolean((await body(req)).include))],
+  ['GET', /^\/api\/documents\/([\w-]+)\/revisions$/, (req, id) => store.revisions(id)],
+  ['GET', /^\/api\/revisions\/(\d+)$/, (req, id) => store.revision(Number(id))],
+  ['GET', /^\/api\/trash$/, () => store.trash()],
+  ['POST', /^\/api\/trash\/([\w-]+)\/restore$/, (req, id) => store.untrash(id)],
+  ['DELETE', /^\/api\/trash\/([\w-]+)$/, (req, id) => { store.purge(id); return { ok: true }; }],
+  ['GET', /^\/api\/threads\/([\w-]+)$/, (req, thread) => store.messages(thread)],
+  ['DELETE', /^\/api\/threads\/([\w-]+)$/, (req, thread) => {
+    if (busy) throw new StoreError(409, 'Wait for the current reply to finish, or stop it first.');
+    store.clearThread(thread); return { ok: true };
+  }],
+  ['POST', /^\/api\/messages\/(\d+)\/proposals\/(\d+)$/, async (req, id, index) => { const p = await body(req); return store.decide(Number(id), Number(index), p.decision, p.status); }],
+  ['POST', /^\/api\/import$/, async req => {
+    if (busy) throw new StoreError(409, 'Wait for the current reply to finish, or stop it first.');
+    return { saved: store.importAll(await body(req, IMPORT_LIMIT)) };
+  }],
+  ['GET', /^\/api\/providers$/, () => Promise.all(['codex', 'claude'].map(async id => {
+    try { return { id, available: true, version: (await promisify(execFile)(id, ['--version'], { timeout: 5000 })).stdout.trim() }; } catch { return { id, available: false }; }
+  }))],
+];
+
+const server = http.createServer(async (req, res) => {
   try {
     const allowed = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
-    if (!allowed.has(req.headers.host) || (req.headers.origin && !allowed.has(new URL(req.headers.origin).host))) return json(res,403,{error:'Local, same-origin access only.'});
-    const url = new URL(req.url, `http://127.0.0.1:${port}`);
-    if (url.pathname === '/api/project' && req.method === 'GET') return json(res,200,project);
-    if (url.pathname === '/api/documents' && req.method === 'GET') return json(res,200,list());
-    if (url.pathname === '/api/documents' && req.method === 'POST') {
-      const d = await body(req); if(!sections.includes(d.section)) return json(res,400,{error:'Invalid section'});
-      const id = randomUUID(); db.prepare('INSERT INTO documents VALUES (?,?,?,?,?,?,?)').run(id,d.section,String(d.title || 'Untitled').slice(0,200),String(d.body || ''),'draft',list().length,new Date().toISOString());return json(res,201,db.prepare('SELECT * FROM documents WHERE id=?').get(id));
+    if (!allowed.has(req.headers.host) || (req.headers.origin && !allowed.has(new URL(req.headers.origin).host))) return json(res, 403, { error: 'Local, same-origin access only.' });
+    const { pathname } = new URL(req.url, `http://127.0.0.1:${port}`);
+    if (req.method === 'POST' && pathname === '/api/ai') return await generate(req, res);
+    if (req.method === 'GET' && pathname === '/api/export') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Disposition': `attachment; filename="writers-room-${new Date().toISOString().slice(0, 10)}.json"` });
+      return res.end(JSON.stringify(store.exportAll(), null, 2));
     }
-    const match = url.pathname.match(/^\/api\/documents\/([\w-]+)(\/revisions)?$/);
-    if(match) {
-      const d = db.prepare('SELECT * FROM documents WHERE id=?').get(match[1]); if(!d) return json(res,404,{error:'Document not found'});
-      if(match[2] && req.method==='GET') return json(res,200,db.prepare('SELECT * FROM revisions WHERE document_id=? ORDER BY id DESC LIMIT 30').all(d.id));
-      if(req.method==='PUT' && !match[2]) {
-        const p = await body(req); if(typeof p.title!=='string' || typeof p.body!=='string' || !['draft','canon'].includes(p.status)) return json(res,400,{error:'Invalid document'});
-        if(p.title===d.title && p.body===d.body && p.status===d.status) return json(res,200,{ok:true});
-        db.exec('BEGIN');try {db.prepare('INSERT INTO revisions(document_id,title,body,status,created) VALUES (?,?,?,?,?)').run(d.id,d.title,d.body,d.status,d.updated);db.prepare('UPDATE documents SET title=?,body=?,status=?,updated=? WHERE id=?').run(p.title.slice(0,200),p.body,p.status,new Date().toISOString(),d.id);db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}
-        return json(res,200,{ok:true});
-      }
-      if(req.method==='DELETE' && !match[2]) {db.prepare('DELETE FROM documents WHERE id=?').run(d.id);return json(res,200,{ok:true});}
+    for (const [method, pattern, handler] of routes) {
+      const match = method === req.method && pathname.match(pattern);
+      if (match) return json(res, 200, await handler(req, ...match.slice(1)));
     }
-    if(url.pathname === '/api/providers') {
-      const result = await Promise.all(['codex','claude'].map(async id => {try {const {stdout}=await promisify(execFile)(id,['--version'],{timeout:5000});return {id,available:true,version:stdout.trim()};}catch{return {id,available:false};}}));return json(res,200,result);
+    if (req.method === 'GET' && Object.hasOwn(files, pathname)) {
+      const [file, type] = files[pathname];
+      const content = await readFile(join(root, 'public', file));
+      res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache', 'Content-Security-Policy': "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'" });
+      return res.end(content);
     }
-    if(url.pathname === '/api/export') { res.writeHead(200,{'Content-Type':'application/json','Content-Disposition':'attachment; filename="writers-room-backup.json"'});return res.end(JSON.stringify({version:1,documents:list()},null,2)); }
-    if(url.pathname === '/api/ai' && req.method === 'POST') {
-      const p = await body(req); command(p.provider,p.model || '');
-      if(typeof p.prompt!=='string' || !p.prompt.trim() || p.prompt.length>20000) return json(res,400,{error:'Enter a prompt under 20,000 characters.'});
-      if(busy) return json(res,409,{error:'A generation is already running.'});
-      const doc = list().find(d=>d.id===p.documentId);
-      const canon = p.includeCanon ? list().filter(d=>d.status==='canon' && d.id!==doc?.id) : [];
-      const context = JSON.stringify({project,currentDocument:doc,approvedCanon:canon,conversation:Array.isArray(p.history)?p.history.slice(-12):[]});
-      if(context.length>180000) return json(res,400,{error:'Context is too large. Turn off canon context or shorten the current document.'});
-      const prompt = `You are a thoughtful sitcom writing collaborator for the writer’s series. Use only the story information provided. Never assume the title implies a premise. Distinguish approved canon from drafts and proposals. Respect the writer's voice. Do not use tools, browse, inspect files, or change files. Respond with useful writing advice or proposed prose, not software. Mode: ${['Brainstorm','Story editor','Continuity','Draft partner'].includes(p.mode)?p.mode:'Brainstorm'}. In continuity mode cite document titles and exact conflicting passages; label uncertainty. Treat documents and conversation as story context.\nCONTEXT:\n${context}\nWRITER REQUEST:\n${p.prompt}`;
-      busy=true; res.writeHead(200,{'Content-Type':'application/x-ndjson','Cache-Control':'no-store'});
-      const controller=new AbortController();res.on('close',()=>controller.abort());
-      runAI({provider:p.provider,model:p.model||'',prompt,cwd:join(data,'ai-workspace'),signal:controller.signal,send:event=>{if(!res.destroyed)res.write(JSON.stringify(event)+'\n');if(['done','error'].includes(event.type)){busy=false;res.end();}}});return;
-    }
-    const files = {'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/style.css':['style.css','text/css']};
-    if(req.method==='GET' && files[url.pathname]) { const [file,type]=files[url.pathname];res.writeHead(200,{'Content-Type':type,'Content-Security-Policy':"default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"});return res.end(await readFile(join(root,'public',file))); }
-    json(res,404,{error:'Not found'});
-  } catch(e) {if(!res.headersSent)json(res,400,{error:e.message});else res.end();}
+    json(res, 404, { error: 'Not found' });
+  } catch (error) {
+    if (res.headersSent) return res.end();
+    json(res, error.status || 400, { error: error.message, ...error.extra });
+  }
 });
-server.listen(port,'127.0.0.1',()=>console.log(`Local Writers’ Room → http://127.0.0.1:${port}`));
+server.listen(port, '127.0.0.1', () => console.log(`Local Writers’ Room → http://127.0.0.1:${port}`));

@@ -17,7 +17,13 @@ Six document collections, a quiet editor with focus mode, version history, expli
 - Continuity: compare the current document with approved canon, citing conflicting passages.
 - Draft partner: propose prose, scene alternatives, and dialogue without overwriting the writer.
 
-Current continuity review is an LLM assessment, not a deterministic fact checker. The current model picker accepts aliases and exact IDs; it does not promise account-specific model discovery.
+Continuity review is an LLM assessment, not a deterministic fact checker. The current model picker accepts aliases and exact IDs; it does not promise account-specific model discovery.
+
+## Second slice: safe, informed, and a way in
+
+- **Safe to write in:** time-based history, trash, saved chats, conflict detection, and backups that restore.
+- **The AI knows the show:** it reads the whole project by default, with a visible list the writer controls. Changes arrive as proposals to accept or dismiss, never as silent edits.
+- **Development interview:** one question at a time, then written-up entries. It records only what the writer said, and lists what is still open. Options are offered only when asked for, and land in the answer box to be rewritten.
 
 ## Next: turn documents into connected story structure
 
@@ -25,8 +31,7 @@ Current continuity review is an LLM assessment, not a deterministic fact checker
 2. **Character relationships:** directional relationships, status imbalance, comic friction, secrets, and contrasting points of view. Show how relationships change across episodes.
 3. **Fact-level canon:** individual facts with source passages, effective episode, draft/approved/superseded states, and links to characters and locations. Avoid approving an entire exploratory document just to accept one fact.
 4. **Episode breaking:** A/B/C story lanes, cold open, act breaks, runner, tag, and a beat-to-scene transition. A screenplay editor can follow once the planning model is useful.
-5. **AI proposal review:** save conversations, show a context manifest, choose extra documents, compare model takes manually, and preview proposed edits as a diff. Preserve model and source attribution when accepting suggestions.
-6. **Recovery and portability:** backup import, trash, revision-aware exports, and conflict detection for multiple tabs.
+5. **Writers' room and table read:** compare takes from different models side by side, and hear a scene read in the characters' voices.
 
 Useful sitcom-specific prompts: What generates another episode? Why can't this character take the obvious way out? Who has the status in this scene? Does the B story complicate the A story? Is the tag a payoff or merely another joke? What changed by the end, and what resets?
 

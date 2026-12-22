@@ -20,7 +20,7 @@ export function runAI({ provider, model, prompt, cwd, send, signal, spawnProcess
   const kill = () => { try { process.kill(-child.pid, 'SIGTERM'); } catch { child.kill(); } };
   const finish = (error) => { if (finished) return; finished = true; clearTimeout(timer); signal?.removeEventListener('abort', abort); send(error ? {type:'error', message:error} : {type:'done'}); };
   const abort = () => { kill(); finish('Generation stopped.'); };
-  const timer = setTimeout(() => { kill(); finish('Generation timed out after 3 minutes.'); }, 180000);
+  const timer = setTimeout(() => { kill(); finish('Generation timed out after 10 minutes.'); }, 600000);
   signal?.addEventListener('abort', abort, {once:true});
   const parse = line => { if(finished)return; try { const e = JSON.parse(line); const text = extract(e, provider); if (text) {gotText = true; send({type:'text', text});} if (e.type === 'result' && e.is_error) finish(e.result || e.errors?.join('\n') || 'Claude failed'); else if (e.type === 'result' && !gotText && e.result) {gotText=true;send({type:'text',text:e.result});} if (e.type === 'error' || e.type === 'turn.failed') finish(e.message || e.error?.message || 'Provider failed'); } catch {} };
   child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');

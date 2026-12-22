@@ -1,40 +1,491 @@
-const $ = s => document.querySelector(s);
-const sections = {series:['Series arc','The big picture, from the first spark to the final frame.','⌁'],characters:['Characters','The people, contradictions, and relationships that keep stories moving.','♧'],world:['World','Places, rules, and the everyday details that make it feel real.','◇'],canon:['Canon bible','The truths you have committed to. A shared memory for your writing partner.','▤'],episodes:['Episodes','From a story seed to beats, scenes, and a finished script.','▱'],ideas:['Idea inbox','A home for what-ifs, stray lines, and things worth coming back to.','✧']};
-const templates = {series:'Central question\n\nStarting point\n\nTurning points\n\nPayoff',characters:'Want\n\nNeed\n\nContradiction\n\nComic flaw\n\nVoice\n\nRelationships\n\nArc',world:'Description\n\nRules\n\nStory potential\n\nOpen questions',canon:'Established fact\n\nSource / episode\n\nImplications',episodes:'Logline\n\nA story\n\nB story\n\nCold open\n\nAct one\n\nAct two\n\nTag',ideas:''};
-let docs=[], section='series', selected=null, timer, saveChain=Promise.resolve(), controller, messages=[], providers=[], pending=0;
-const histories=new Map();
-const escape = s => String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-async function api(path,options={}){const r=await fetch(path,{...options,headers:{'Content-Type':'application/json',...options.headers}});const data=await r.json();if(!r.ok)throw new Error(data.error || 'Request failed');return data;}
-function toast(text){$('#toast').textContent=text;$('#toast').style.display='block';setTimeout(()=>$('#toast').style.display='none',4000);}
-function current(){return docs.find(d=>d.id===selected);}
-function visible(){return docs.filter(d=>section==='canon'?d.status==='canon'||d.section==='canon':d.section===section).filter(d=>d.title.toLowerCase().includes($('#search').value.toLowerCase()));}
-function renderNav(){ $('#navigation').innerHTML=Object.entries(sections).map(([id,[name,,icon]])=>`<button data-section="${id}" class="${section===id?'active':''}"><span>${icon}</span>${name}<small>${docs.filter(d=>id==='canon'?d.status==='canon'||d.section==='canon':d.section===id).length || ''}</small></button>`).join('');$('#canon-count').textContent=docs.filter(d=>d.status==='canon').length;}
-function renderCards(){ $('#documents').innerHTML=visible().map(d=>`<button class="doc-card ${d.id===selected?'selected':''}" data-document="${d.id}"><strong>${escape(d.title||'Untitled')}</strong><small>${d.status==='canon'?'● Approved canon':'○ Working draft'}</small></button>`).join('')||'<div class="empty-list">Nothing here yet. Make a little space for an idea.</div>'; }
-function renderEditor(){const d=current();if(!d){$('#editor').innerHTML='<div class="empty-editor"><h2>Every story starts somewhere.</h2><p>Create a document to begin.</p></div>';return;}
-$('#editor').innerHTML=`<div class="editor-tools"><span class="status ${d.status}">${d.status==='canon'?'● CANON':'○ DRAFT'}</span><button id="toggle-canon">${d.status==='canon'?'Return to draft':'Approve as canon'}</button><span class="spacer"></span><button id="show-history">History</button><button id="export-document">Export</button><button id="delete-document" aria-label="Delete document">×</button></div><input class="doc-title" id="doc-title" aria-label="Document title" value="${escape(d.title)}"><textarea class="body-editor ${d.section==='episodes'?'screenplay':''}" id="doc-body" aria-label="Document body" placeholder="Start with what you know. Follow what interests you." spellcheck="true">${escape(d.body)}</textarea><div class="doc-footer"><span id="word-count">${count(d.body)} words</span><span>${d.section==='episodes'?'Plain text / Fountain-friendly':'A working document. Room to change your mind.'}</span></div>`;
-$('#doc-title').oninput=()=>{d.title=$('#doc-title').value;dirty();renderCards();};$('#doc-body').oninput=()=>{d.body=$('#doc-body').value;$('#word-count').textContent=count(d.body)+' words';dirty();};
-$('#toggle-canon').onclick=async()=>{d.status=d.status==='canon'?'draft':'canon';dirty();await flush();renderNav();renderCards();renderEditor();};
-$('#delete-document').onclick=async()=>{if(!confirm(`Delete “${d.title}”? Export a backup first if you may need it.`))return;try{await flush();await api('/api/documents/'+d.id,{method:'DELETE'});docs=docs.filter(x=>x.id!==d.id);selected=visible()[0]?.id;render();}catch(e){toast(e.message);}};
-$('#export-document').onclick=()=>{const blob=new Blob([d.title+'\n\n'+d.body],{type:'text/plain'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=(d.title||'Untitled').replace(/[^a-z0-9 -]/gi,'')+(d.section==='episodes'?'.fountain':'.md');a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);};
-$('#show-history').onclick=async()=>{try{await flush();const rows=await api('/api/documents/'+d.id+'/revisions');$('#revisions').innerHTML=rows.map((r,i)=>`<div class="revision"><small>${escape(new Date(r.created).toLocaleString())}</small><h3>${escape(r.title)}</h3><pre>${escape(r.body)}</pre><button data-restore="${i}">Restore this version</button></div>`).join('')||'<p>Previous versions appear here after you edit this document.</p>';$('#revisions').onclick=async e=>{const b=e.target.closest('[data-restore]');if(!b)return;const r=rows[Number(b.dataset.restore)];d.title=r.title;d.body=r.body;d.status=r.status;dirty();await flush();render();$('#history').close();toast('Version restored');};$('#history').showModal();}catch(e){toast(e.message);}};
+import { CONTEXT_LIMIT, SECTIONS, TOPICS, inContext, plainText } from './shared.js';
+import { countWords, escape, interviewHtml, interviewState, messageHtml, revisionList, revisionPreview, trashList, welcomeHtml } from './render.js';
+
+const $ = selector => document.querySelector(selector);
+const INTERVIEW = 'interview';
+const sections = {
+  interview: ['Interview', '', '❝'],
+  series: ['Series arc', 'The big picture, from the first spark to the final frame.', '⌁'],
+  characters: ['Characters', 'The people, contradictions, and relationships that keep stories moving.', '♧'],
+  world: ['World', 'Places, rules, and the everyday details that make it feel real.', '◇'],
+  canon: ['Canon bible', 'The truths you have committed to. A shared memory for your writing partner.', '▤'],
+  episodes: ['Episodes', 'From a story seed to beats, scenes, and a finished script.', '▱'],
+  ideas: ['Idea inbox', 'A home for what-ifs, stray lines, and things worth coming back to.', '✧'],
+};
+const templates = {
+  series: 'Central question\n\nStarting point\n\nTurning points\n\nPayoff',
+  characters: 'Want\n\nNeed\n\nContradiction\n\nComic flaw\n\nVoice\n\nRelationships\n\nArc',
+  world: 'Description\n\nRules\n\nStory potential\n\nOpen questions',
+  canon: 'Established fact\n\nSource / episode\n\nImplications',
+  episodes: 'Logline\n\nA story\n\nB story\n\nCold open\n\nAct one\n\nAct two\n\nTag',
+  ideas: '',
+};
+const sectionName = id => sections[id]?.[0] || id;
+
+let docs = [], section = 'series', selected = null, providers = [];
+let running = null;            // { thread, controller } while a reply is being written
+let answerDraft = '';
+const threads = new Map();     // thread id → messages, loaded on first view
+const chatDrafts = new Map();
+
+async function api(path, { method = 'GET', body } = {}) {
+  let response;
+  try { response = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }); }
+  catch { throw new Error('The app’s server isn’t responding. Start it again with npm start.'); }
+  const data = await response.json();
+  if (!response.ok) throw Object.assign(new Error(data.error || 'Request failed'), { status: response.status, data });
+  return data;
 }
-function count(s){return s.trim()?s.trim().split(/\s+/).length:0;}
-function render(){renderNav();$('#heading').textContent=sections[section][0];$('#section-name').textContent=sections[section][0];$('#description').textContent=sections[section][1];renderCards();renderEditor();}
-function dirty(){clearTimeout(timer);$('#save-state').textContent='Unsaved changes';timer=setTimeout(()=>flush().catch(()=>{}),700);}
-async function flush(){clearTimeout(timer);const d=current();if(!d)return;const snapshot=JSON.stringify(d);pending++;$('#save-state').textContent='Saving…';const work=saveChain.catch(()=>{}).then(()=>api('/api/documents/'+d.id,{method:'PUT',body:snapshot}));saveChain=work;try{await work;pending--;$('#save-state').textContent=pending?'Saving…':'All changes saved';}catch(e){pending--;$('#save-state').textContent='Save failed — edit to retry';toast(e.message);throw e;}}
-$('#navigation').onclick=async e=>{const b=e.target.closest('[data-section]');if(!b)return;try{await flush();histories.set(selected,messages);section=b.dataset.section;$('#search').value='';selected=visible()[0]?.id;messages=histories.get(selected)||[];render();renderMessages();}catch{}};
-$('#documents').onclick=async e=>{const b=e.target.closest('[data-document]');if(!b)return;try{await flush();histories.set(selected,messages);selected=b.dataset.document;messages=histories.get(selected)||[];renderCards();renderEditor();renderMessages();}catch{}};
-$('#search').oninput=renderCards;
-$('#new-document').onclick=async()=>{try{await flush();const d=await api('/api/documents',{method:'POST',body:JSON.stringify({section,title:section==='characters'?'New character':section==='episodes'?'New episode':'Untitled',body:templates[section]})});histories.set(selected,messages);docs.push(d);selected=d.id;messages=[];$('#search').value='';render();renderMessages();$('#doc-title').focus();$('#doc-title').select();}catch(e){toast(e.message);}};
-$('#focus').onclick=()=>{document.body.classList.toggle('focus-mode');$('#focus').textContent=document.body.classList.contains('focus-mode')?'Exit focus ↙':'Focus mode ↗';};
-$('#close-history').onclick=()=>$('#history').close();
-const welcome=$('#conversation').innerHTML;
-function renderMessages(){if(!messages.length){$('#conversation').innerHTML=welcome;return;}$('#conversation').innerHTML=messages.map((m,i)=>`<div class="message ${m.role}"><span class="message-label">${m.role==='user'?'You':escape(m.label||'Writing partner')}</span><div class="message-text">${escape(m.text||'Thinking…')}</div>${m.error?`<div class="error">${escape(m.error)}</div>`:''}${m.role==='assistant'&&m.text&&!m.running?`<button data-append="${i}">Add to document</button> <button data-save-idea="${i}">Keep as idea</button>`:''}</div>`).join('');$('#conversation').scrollTop=$('#conversation').scrollHeight;}
-$('#conversation').onclick=async e=>{const suggestion=e.target.closest('[data-prompt]');if(suggestion){$('#prompt').value=suggestion.dataset.prompt;$('#prompt').focus();return;}const append=e.target.closest('[data-append]');const idea=e.target.closest('[data-save-idea]');try{if(append){const d=current();if(!d)return toast('Create a document first.');d.body+='\n\n'+messages[Number(append.dataset.append)].text;dirty();await flush();renderEditor();toast('Added to document');}if(idea){const m=messages[Number(idea.dataset.saveIdea)];const d=await api('/api/documents',{method:'POST',body:JSON.stringify({section:'ideas',title:'Idea from '+(current()?.title||'the writers’ room'),body:m.text})});docs.push(d);renderNav();toast('Saved to Idea inbox');}}catch(e){toast(e.message);}};
-function providerUI(){const id=$('#provider').value;const p=providers.find(p=>p.id===id);$('#provider-status').textContent=p?.available?`${p.version} · installed`:'CLI unavailable — install it and sign in locally';$('#model-options').innerHTML=(id==='claude'?['sonnet','opus','haiku']:[]).map(v=>`<option value="${v}">`).join('');localStorage.setItem('writers-room-provider',id);$('#model').value=localStorage.getItem('writers-room-model-'+id)||'';}
-$('#provider').onchange=providerUI;$('#model').onchange=()=>localStorage.setItem('writers-room-model-'+$('#provider').value,$('#model').value);
-$('#chat-form').onsubmit=async e=>{e.preventDefault();if(controller)return;const prompt=$('#prompt').value.trim();if(!prompt)return;try{await flush();}catch{return;}const originMessages=messages;const history=messages.filter(m=>!m.error).map(({role,text})=>({role,text}));const provider=$('#provider').value,model=$('#model').value.trim();originMessages.push({role:'user',text:prompt});const answer={role:'assistant',text:'',label:provider+(model?' · '+model:''),running:true};originMessages.push(answer);renderMessages();$('#prompt').value='';controller=new AbortController();$('#send').hidden=true;$('#stop').hidden=false;
-try{const r=await fetch('/api/ai',{method:'POST',headers:{'Content-Type':'application/json'},signal:controller.signal,body:JSON.stringify({provider,model,prompt,documentId:selected,mode:$('#mode').value,includeCanon:$('#include-canon').checked,history})});if(!r.ok)throw new Error((await r.json()).error);const reader=r.body.getReader(),decoder=new TextDecoder();let buffer='',completed=false;while(true){const {value,done}=await reader.read();if(done)break;buffer+=decoder.decode(value,{stream:true});let n;while((n=buffer.indexOf('\n'))>=0){const event=JSON.parse(buffer.slice(0,n));buffer=buffer.slice(n+1);if(event.type==='text')answer.text+=event.text;if(event.type==='error')throw new Error(event.message);if(event.type==='done')completed=true;}if(messages===originMessages)renderMessages();}if(!completed)throw new Error('Connection closed before generation finished.');}catch(e){answer.error=e.name==='AbortError'?'Generation stopped.':e.message;}finally{answer.running=false;controller=null;$('#send').hidden=false;$('#stop').hidden=true;if(messages===originMessages)renderMessages();}};
-$('#stop').onclick=()=>controller?.abort();
-window.addEventListener('beforeunload',e=>{if($('#save-state').textContent!=='All changes saved'){e.preventDefault();e.returnValue='';}});
-try{const project=await api('/api/project');$('#project-title').textContent=project.title;$('.crumb').textContent=project.title;$('.project-icon').textContent=project.title.charAt(0).toUpperCase();document.title=project.title+' — Writers’ room';docs=await api('/api/documents');selected=docs[0]?.id;render();providers=await api('/api/providers');$('#provider').value=localStorage.getItem('writers-room-provider')||'claude';providerUI();}catch(e){toast('Could not load the project: '+e.message);}
+let toastTimer;
+function toast(text) {
+  $('#toast').textContent = text;
+  $('#toast').style.display = 'block';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('#toast').style.display = 'none'; }, 6000);
+}
+// Wraps an event handler so a failure is always shown rather than lost.
+const guard = handler => async event => { try { await handler(event); } catch (error) { toast(error.message); } };
+
+const current = () => section === INTERVIEW ? null : docs.find(d => d.id === selected);
+const threadId = () => section === INTERVIEW ? INTERVIEW : current()?.id;
+const inSection = (d, id) => id === 'canon' ? d.status === 'canon' || d.section === 'canon' : d.section === id;
+const visible = () => docs.filter(d => inSection(d, section) && d.title.toLowerCase().includes($('#search').value.toLowerCase()));
+function putDoc(doc) {
+  const at = docs.findIndex(d => d.id === doc.id);
+  if (at < 0) docs.push(doc); else docs[at] = doc;
+}
+
+// ---- Saving ----
+
+let saveTimer, saving = Promise.resolve();
+const unsaved = new Set();     // ids of documents edited since their last successful save
+
+function saveState(text, failed = false) {
+  $('#save-state').textContent = text;
+  $('#save-state').classList.toggle('save-failed', failed);
+}
+function edited(doc, delay = 700) {
+  unsaved.add(doc.id);
+  saveState('Unsaved changes');
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => flush().catch(() => {}), delay);
+}
+async function save(id, reason) {
+  const doc = docs.find(d => d.id === id);
+  if (!doc || !unsaved.has(id)) return;
+  unsaved.delete(id);
+  const { title, body, status, version } = doc;
+  try {
+    const saved = await api('/api/documents/' + id, { method: 'PUT', body: { title, body, status, version, reason } });
+    doc.version = saved.version;
+    doc.updated = saved.updated;
+  } catch (error) {
+    if (![404, 409].includes(error.status)) { unsaved.add(id); throw error; }
+    // Another tab changed or deleted it first. Keep both versions rather than choosing one.
+    const mine = await api('/api/documents', { method: 'POST', body: { section: doc.section, title: `${doc.title} (other version)`, body: doc.body } }).catch(e => { unsaved.add(id); throw e; });
+    const theirs = error.data.current;
+    if (theirs) putDoc(theirs);
+    else {
+      docs = docs.filter(d => d.id !== id);
+      threads.set(mine.id, []);
+      if (selected === id) selected = mine.id;
+    }
+    putDoc(mine);
+    if (section !== INTERVIEW) render();
+    toast(`“${title}” was also ${theirs ? 'changed' : 'deleted'} in another tab. Your version is saved as “${mine.title}”.`);
+  }
+}
+function flush(reason) {
+  clearTimeout(saveTimer);
+  const work = saving.catch(() => {}).then(async () => {
+    if (!unsaved.size) return;
+    saveState('Saving…');
+    try { for (const id of [...unsaved]) await save(id, reason); }
+    catch (error) {
+      saveState('Not saved yet, retrying…', true);
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => flush().catch(() => {}), 5000);
+      throw error;
+    }
+    saveState(unsaved.size ? 'Unsaved changes' : 'All changes saved');
+  });
+  saving = work;
+  return work;
+}
+window.addEventListener('beforeunload', event => { if (unsaved.size || $('#save-state').textContent !== 'All changes saved') event.preventDefault(); });
+
+// ---- Documents ----
+
+function renderNav() {
+  $('#navigation').innerHTML = Object.entries(sections).map(([id, [name, , icon]]) => {
+    const count = id === INTERVIEW ? interviewState(threads.get(INTERVIEW) || []).pending.length : docs.filter(d => inSection(d, id)).length;
+    const note = id === INTERVIEW && count ? ` title="${count} waiting for your decision"` : '';
+    return `<button data-section="${id}" class="${section === id ? 'active' : ''}"${note}><span>${icon}</span>${name}<small>${count || ''}</small></button>`;
+  }).join('');
+  const seen = docs.filter(d => d.id === selected && section !== INTERVIEW || inContext(d));
+  const others = seen.filter(d => section === INTERVIEW || d.id !== selected).length;
+  const over = seen.reduce((sum, d) => sum + d.body.length, 0) > CONTEXT_LIMIT;
+  $('#open-context').innerHTML = `<span>${over ? 'Too much for the AI to read' : section === INTERVIEW ? `AI sees ${others} document${others === 1 ? '' : 's'}` : `AI sees this + ${others} other${others === 1 ? '' : 's'}`}</span><span>Change</span>`;
+  $('#open-context').classList.toggle('over', over);
+}
+function renderCards() {
+  $('#documents').innerHTML = visible().map(d => `<button class="doc-card ${d.id === selected ? 'selected' : ''}" data-document="${d.id}"><strong>${escape(d.title || 'Untitled')}</strong><small>${d.status === 'canon' ? '● Approved canon' : '○ Working draft'}</small></button>`).join('')
+    || '<div class="empty-list">Nothing here yet. Make a little space for an idea.</div>';
+}
+function renderEditor() {
+  const d = current();
+  if (!d) { $('#editor').innerHTML = '<div class="empty-editor"><h2>Every story starts somewhere.</h2><p>Create a document to begin.</p></div>'; return; }
+  const canon = d.status === 'canon', script = d.section === 'episodes';
+  $('#editor').innerHTML = `<div class="editor-tools"><span class="status ${d.status}">${canon ? '● CANON' : '○ DRAFT'}</span><button id="toggle-canon">${canon ? 'Return to draft' : 'Approve as canon'}</button><span class="spacer"></span><button id="show-history">History</button><button id="export-document">Export</button><button id="delete-document">Move to trash</button></div>
+    <input class="doc-title" id="doc-title" aria-label="Document title" value="${escape(d.title)}">
+    <textarea class="body-editor ${script ? 'screenplay' : ''}" id="doc-body" aria-label="Document body" placeholder="Start with what you know. Follow what interests you." spellcheck="true">${escape(d.body)}</textarea>
+    <div class="doc-footer"><span id="word-count">${countWords(d.body)} words</span><span>${script ? 'Plain text / Fountain-friendly' : 'A working document. Room to change your mind.'}</span></div>`;
+}
+$('#editor').oninput = event => {
+  const d = current();
+  if (event.target.id === 'doc-title') { d.title = event.target.value; renderCards(); }
+  else { d.body = event.target.value; $('#word-count').textContent = countWords(d.body) + ' words'; }
+  edited(d);
+};
+$('#editor').onclick = guard(async event => {
+  const d = current(), id = event.target.id;
+  if (id === 'toggle-canon') {
+    await flush();
+    d.status = d.status === 'canon' ? 'draft' : 'canon';
+    unsaved.add(d.id);
+    render();
+    await flush();
+  } else if (id === 'delete-document') {
+    await flush();
+    await api('/api/documents/' + d.id, { method: 'DELETE' });
+    docs = docs.filter(x => x.id !== d.id);
+    await open(section);
+    toast(`“${d.title || 'Untitled'}” is in the trash. You can put it back from there.`);
+  } else if (id === 'export-document') {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([d.title + '\n\n' + d.body], { type: 'text/plain' }));
+    link.download = (d.title.replace(/[^\p{L}\p{N} -]/gu, '').trim() || 'Untitled') + (d.section === 'episodes' ? '.fountain' : '.md');
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  } else if (id === 'show-history') {
+    await flush();
+    $('#revisions').innerHTML = revisionList(await api(`/api/documents/${d.id}/revisions`));
+    $('#history').showModal();
+  }
+});
+$('#revisions').onclick = guard(async event => {
+  const { view, restore } = event.target.dataset, d = current();
+  if (view) $(`[data-preview="${view}"]`).innerHTML = revisionPreview(await api('/api/revisions/' + view), d);
+  if (restore) {
+    const { title, body, status } = await api('/api/revisions/' + restore);
+    Object.assign(d, { title, body, status });
+    unsaved.add(d.id);
+    render();
+    $('#history').close();
+    await flush('Before restoring an older version');
+    toast('Version restored. What you had before is in History too.');
+  }
+});
+
+function render() {
+  const interview = section === INTERVIEW;
+  $('.collection').hidden = $('#editor').hidden = $('#chat-form').hidden = $('#mode').hidden = interview;
+  $('#interview').hidden = !interview;
+  $('#partner-title').textContent = interview ? 'Interview so far' : 'Writing partner';
+  $('#heading').textContent = $('#section-name').textContent = sections[section][0];
+  $('#description').textContent = sections[section][1];
+  renderNav();
+  if (interview) renderInterview(); else { renderCards(); renderEditor(); }
+  renderMessages();
+}
+async function open(nextSection, documentId) {
+  await flush();
+  if (current()) chatDrafts.set(selected, $('#prompt').value);
+  section = nextSection;
+  if (documentId || nextSection !== INTERVIEW) selected = documentId || (visible().find(d => d.id === selected) || visible()[0])?.id || null;
+  $('#prompt').value = chatDrafts.get(selected) || '';
+  const thread = threadId();
+  if (thread && !threads.has(thread)) threads.set(thread, await api('/api/threads/' + thread));
+  render();
+}
+$('#navigation').onclick = guard(async event => {
+  const button = event.target.closest('[data-section]');
+  if (!button) return;
+  $('#search').value = '';
+  await open(button.dataset.section);
+});
+$('#documents').onclick = guard(async event => {
+  const card = event.target.closest('[data-document]');
+  if (card) await open(section, card.dataset.document);
+});
+$('#search').oninput = renderCards;
+$('#new-document').onclick = guard(async () => {
+  await flush();
+  const title = { characters: 'New character', episodes: 'New episode' }[section] || 'Untitled';
+  const doc = await api('/api/documents', { method: 'POST', body: { section, title, body: templates[section] } });
+  putDoc(doc);
+  $('#search').value = '';
+  await open(section, doc.id);
+  $('#doc-title').select();
+});
+$('#focus').onclick = () => {
+  const on = document.body.classList.toggle('focus-mode');
+  $('#focus').textContent = on ? 'Exit focus ↙' : 'Focus mode ↗';
+};
+for (const button of document.querySelectorAll('[data-close]')) button.onclick = () => button.closest('dialog').close();
+
+// ---- Trash and backups ----
+
+const loadTrash = async () => { $('#trash-list').innerHTML = trashList(await api('/api/trash'), sectionName); };
+$('#open-trash').onclick = guard(async () => { await loadTrash(); $('#trash').showModal(); });
+$('#trash-list').onclick = guard(async event => {
+  const { untrash, purge } = event.target.dataset;
+  if (untrash) {
+    const doc = await api(`/api/trash/${untrash}/restore`, { method: 'POST' });
+    putDoc(doc);
+    $('#trash').close();
+    $('#search').value = '';
+    await open(doc.section, doc.id);
+  }
+  if (purge && confirm('Delete this document, its history and its chat forever?')) {
+    await api('/api/trash/' + purge, { method: 'DELETE' });
+    await loadTrash();
+  }
+});
+$('#restore-backup').onclick = () => $('#backup-file').click();
+$('#backup-file').onchange = guard(async event => {
+  const [file] = event.target.files;
+  event.target.value = '';
+  if (!file) return;
+  let backup;
+  try { backup = JSON.parse(await file.text()); } catch { throw new Error('That file isn’t a Writers’ Room backup.'); }
+  const count = backup?.documents?.filter?.(d => !d.deleted).length;
+  if (count === undefined) throw new Error('That file isn’t a Writers’ Room backup.');
+  if (!confirm(`Replace the ${docs.length} documents here with the ${count} in this backup, including history and chats? What you have now will be saved as a backup first.`)) return;
+  await flush();
+  const { saved } = await api('/api/import', { method: 'POST', body: backup });
+  threads.clear();
+  chatDrafts.clear();
+  await load();
+  toast(`Backup restored. What was here before is saved in ${saved}`);
+});
+
+// ---- What the AI can see ----
+
+function renderContext() {
+  const words = list => list.reduce((sum, d) => sum + countWords(d.body), 0);
+  const seen = docs.filter(d => d.id === threadId() || inContext(d));
+  const share = Math.round(seen.reduce((sum, d) => sum + d.body.length, 0) / CONTEXT_LIMIT * 100);
+  $('#context-list').innerHTML = SECTIONS.map(id => {
+    const list = docs.filter(d => d.section === id);
+    return list.length ? `<fieldset><legend>${sectionName(id)}</legend>${list.map(d => {
+      const always = d.id === threadId();
+      return `<label><input type="checkbox" data-context="${d.id}" ${always || inContext(d) ? 'checked' : ''} ${always ? 'disabled' : ''}><span>${escape(d.title || 'Untitled')}${d.status === 'canon' ? ' <em>canon</em>' : ''}${always ? ' <em>open now</em>' : ''}</span><small>${countWords(d.body)} words</small></label>`;
+    }).join('')}</fieldset>` : '';
+  }).join('') + `<p class="context-total ${share > 100 ? 'error' : ''}">${words(seen).toLocaleString()} words shared, ${share < 1 ? 'under 1' : share}% of what fits${share > 100 ? '. Untick something to continue.' : '.'}</p>`;
+}
+$('#open-context').onclick = () => { renderContext(); $('#context').showModal(); };
+$('#context-list').onchange = guard(async event => {
+  const id = event.target.dataset.context, doc = docs.find(d => d.id === id);
+  try { doc.in_context = (await api(`/api/documents/${id}/context`, { method: 'PUT', body: { include: event.target.checked } })).in_context; }
+  finally { renderContext(); renderNav(); $(`[data-context="${id}"]`)?.focus(); }
+});
+
+// ---- Conversations ----
+
+function renderMessages() {
+  const thread = threadId(), messages = threads.get(thread) || [], interview = section === INTERVIEW, box = $('#conversation');
+  const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  const options = { docs, sectionName, interview, busy: Boolean(running) };
+  box.innerHTML = messages.map((m, i) => messageHtml(m, { ...options, last: i === messages.length - 1 })).join('')
+    || (interview ? '<p class="quiet">Your questions and answers will collect here.</p>' : thread ? welcomeHtml : '');
+  if (atEnd || box.dataset.thread !== thread) box.scrollTop = box.scrollHeight;
+  box.dataset.thread = thread;
+  $('#clear-chat').hidden = !messages.length || running?.thread === thread;
+  $('#clear-chat').textContent = interview ? 'Start over' : 'Clear';
+  $('#send').hidden = Boolean(running);
+  $('#stop').hidden = !running;
+}
+function renderInterview() {
+  const box = $('#answer'), focused = box && document.activeElement === box, cursor = box?.selectionStart;
+  $('#interview').innerHTML = interviewHtml(threads.get(INTERVIEW) || [], { docs, sectionName, draft: answerDraft, busy: Boolean(running), running: running?.thread === INTERVIEW });
+  if (focused && $('#answer')) { $('#answer').focus(); $('#answer').setSelectionRange(cursor, cursor); }
+}
+// Redraws what a reply touches, leaving the editor alone so typing is never interrupted.
+function renderReply(thread) {
+  if (threadId() === thread) renderMessages();
+  if (thread === INTERVIEW) { if (section === INTERVIEW) renderInterview(); renderNav(); }
+}
+
+async function ask({ thread, prompt, kind, retry = false }) {
+  if (running) throw new Error('A reply is already being written. Stop it or wait a moment.');
+  const controller = new AbortController();
+  running = { thread, controller };
+  const messages = threads.get(thread);
+  const provider = $('#provider').value, model = $('#model').value.trim();
+  const removed = [], asked = { role: 'user', thread, text: prompt, meta: { kind } };
+  const reply = { role: 'assistant', thread, text: '', label: provider + (model ? ' · ' + model : ''), running: true };
+  let sent = false;
+  try {
+    await flush();
+    if (retry) while (messages.at(-1)?.role === 'assistant' && messages.at(-1).error) removed.unshift(messages.pop());
+    else messages.push(asked);
+    messages.push(reply);
+    renderReply(thread);
+    const response = await fetch('/api/ai', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal, body: JSON.stringify({ provider, model, thread, prompt, kind, retry, mode: $('#mode').value }) });
+    if (!response.ok) throw new Error((await response.json()).error);
+    sent = true;
+    const reader = response.body.getReader(), decoder = new TextDecoder();
+    let buffer = '', finished = null;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop();
+      for (const line of lines) {
+        const event = JSON.parse(line);
+        if (event.type === 'text') reply.text += event.text;
+        if (event.type === 'error') throw new Error(event.message);
+        if (event.type === 'done') finished = event.message;
+      }
+      if (!finished) renderReply(thread);
+    }
+    if (!finished) throw new Error('The connection closed before the reply finished.');
+    delete reply.running;
+    Object.assign(reply, finished);
+  } catch (error) {
+    if (!sent) {
+      // The server never took the message, so put things back as they were.
+      if (messages.at(-1) === reply) messages.pop();
+      if (messages.at(-1) === asked) messages.pop();
+      messages.push(...removed);
+      throw error.name === 'AbortError' ? new Error('Stopped before it was sent.') : error;
+    }
+    delete reply.running;
+    reply.error = error.name === 'AbortError' ? 'Stopped.' : error.message;
+  } finally {
+    running = null;
+    renderReply(thread);
+    if (threadId() !== thread) { renderMessages(); if (section === INTERVIEW) renderInterview(); }
+  }
+}
+
+$('#chat-form').onsubmit = guard(async event => {
+  event.preventDefault();
+  const prompt = $('#prompt').value.trim(), thread = threadId();
+  if (!prompt || running) return;
+  if (!thread) return toast('Create a document first.');
+  $('#prompt').value = '';
+  chatDrafts.delete(thread);
+  try { await ask({ thread, prompt }); }
+  catch (error) { if (threadId() === thread && !$('#prompt').value) $('#prompt').value = prompt; else chatDrafts.set(thread, prompt); throw error; }
+});
+const submitOnShortcut = event => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); event.target.form.requestSubmit(); } };
+$('#prompt').onkeydown = submitOnShortcut;
+$('#stop').onclick = () => running?.controller.abort();
+$('#clear-chat').onclick = guard(async () => {
+  const thread = threadId(), interview = section === INTERVIEW;
+  if (!confirm(interview ? 'Start the interview over? Questions, answers and undecided entries will be deleted. Entries you accepted stay.' : 'Clear this conversation? It can’t be undone.')) return;
+  await api('/api/threads/' + thread, { method: 'DELETE' });
+  threads.set(thread, []);
+  render();
+});
+
+async function decide(button) {
+  const { decide: choice, message: id, index } = button.dataset;
+  const thread = threadId();
+  for (const b of button.parentElement.children) b.disabled = true;
+  try {
+    await flush();
+    const result = await api(`/api/messages/${id}/proposals/${index}`, { method: 'POST', body: { decision: choice === 'reject' ? 'rejected' : 'accepted', status: choice === 'canon' ? 'canon' : 'draft' } });
+    Object.assign(threads.get(thread).find(m => m.id === Number(id)), result.message);
+    if (result.document) {
+      putDoc(result.document);
+      toast(`Saved to “${result.document.title}” in ${sectionName(result.document.section)}.`);
+    }
+  } finally { render(); }
+}
+const actOnMessage = guard(async event => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  const data = button.dataset, thread = threadId();
+  if (data.decide) await decide(button);
+  else if (data.prompt) { $('#prompt').value = data.prompt; $('#prompt').focus(); }
+  else if ('retry' in data) await ask({ thread, retry: true });
+  else if ('propose' in data) await ask({ thread, prompt: 'Turn that into proposed edits to this document.' });
+  else if (data.saveIdea) {
+    const text = plainText(threads.get(thread).find(m => m.id === Number(data.saveIdea)).text);
+    putDoc(await api('/api/documents', { method: 'POST', body: { section: 'ideas', title: 'Idea from ' + (current()?.title || 'the writers’ room'), body: text } }));
+    renderNav();
+    toast('Saved to Idea inbox.');
+  }
+});
+$('#conversation').onclick = actOnMessage;
+
+// ---- Interview ----
+
+const says = {
+  start: 'Let’s begin.',
+  options: 'I’m not sure. Give me some options.',
+  skip: 'Skip that one.',
+  draft: 'Write up what we have so far.',
+};
+async function interviewTurn(turn) {
+  await ask({ thread: INTERVIEW, ...turn });
+  if (section === INTERVIEW) $('#answer')?.focus();
+}
+$('#interview').oninput = event => { if (event.target.id === 'answer') answerDraft = event.target.value; };
+$('#interview').onkeydown = event => { if (event.target.id === 'answer') submitOnShortcut(event); };
+$('#interview').onsubmit = guard(async event => {
+  event.preventDefault();
+  const answer = answerDraft.trim();
+  if (!answer) return $('#answer').focus();
+  answerDraft = '';
+  try { await interviewTurn({ prompt: answer }); } catch (error) { answerDraft = answer; renderReply(INTERVIEW); throw error; }
+});
+$('#interview').onclick = guard(async event => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  const { interview, topic, option } = button.dataset;
+  if (button.dataset.decide) await decide(button);
+  else if (interview === 'stop') running?.controller.abort();
+  else if (interview === 'retry') await interviewTurn({ retry: true });
+  else if (interview) await interviewTurn({ prompt: says[interview], kind: interview });
+  else if (topic) await interviewTurn({ prompt: `Let’s talk about ${TOPICS[topic].toLowerCase()} next.`, kind: 'topic' });
+  else if (option) {
+    // Options are a starting point: they go in the answer box to be changed or sent.
+    const text = interviewState(threads.get(INTERVIEW)).question.options[option];
+    answerDraft = answerDraft.trim() ? `${answerDraft.trim()}\n\n${text}` : text;
+    $('#answer').value = answerDraft;
+    $('#answer').focus();
+  }
+});
+
+// ---- Providers and startup ----
+
+const remembered = { get: key => { try { return localStorage.getItem(key); } catch { return null; } }, set: (key, value) => { try { localStorage.setItem(key, value); } catch {} } };
+function providerUI() {
+  const id = $('#provider').value, found = providers.find(p => p.id === id);
+  $('#provider-status').textContent = found?.available ? `${found.version} · installed` : 'CLI unavailable. Install it and sign in locally.';
+  $('#model-options').innerHTML = (id === 'claude' ? ['sonnet', 'opus', 'haiku'] : []).map(v => `<option value="${v}">`).join('');
+  $('#model').value = remembered.get('writers-room-model-' + id) || '';
+}
+$('#provider').onchange = () => { remembered.set('writers-room-provider', $('#provider').value); providerUI(); };
+$('#model').onchange = () => remembered.set('writers-room-model-' + $('#provider').value, $('#model').value);
+
+async function load() {
+  docs = await api('/api/documents');
+  threads.set(INTERVIEW, await api('/api/threads/' + INTERVIEW));
+  await open(section);
+}
+try {
+  const project = await api('/api/project');
+  $('#project-title').textContent = $('.crumb').textContent = project.title;
+  $('.project-icon').textContent = project.title.charAt(0).toUpperCase();
+  document.title = project.title + ' — Writers’ room';
+  await load();
+  providers = await api('/api/providers');
+  $('#provider').value = remembered.get('writers-room-provider') || 'claude';
+  providerUI();
+} catch (error) { toast('Could not load the project: ' + error.message); }

@@ -1,1 +1,14 @@
-{"name":"local-writers-room","private":true,"type":"module","scripts":{"dev":"node --watch server/index.js","start":"node server/index.js","test":"node --test","check":"node --check server/index.js && node --check server/ai.js && node --check public/app.js"},"engines":{"node":">=22.13"}}
+{
+  "name": "local-writers-room",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch server/index.js",
+    "start": "node server/index.js",
+    "test": "node --test",
+    "check": "for f in server/*.js public/*.js; do node --check \"$f\" || exit 1; done"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}
